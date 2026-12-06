@@ -1,0 +1,40 @@
+name: CI/CD Docker Deployment
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+      - name: Build application image
+        run: |
+          docker build -t cicd-demo:${{ github.sha }} .
+          echo "TF_VAR_app_image_id=$(docker image inspect --format '{{.Id}}' cicd-demo:${{ github.sha }})" >> "$GITHUB_ENV"
+      - name: Initialize and validate Terraform
+        run: |
+          terraform init -input=false
+          terraform validate
+      - name: Deploy infrastructure
+        run: terraform apply -auto-approve -input=false
+      - name: Verify containers and application
+        run: |
+          docker ps
+          test "$(docker inspect --format '{{.State.Running}}' cicd-demo-app)" = true
+          test "$(docker inspect --format '{{.State.Running}}' cicd-demo-mongo)" = true
+          python3 tests/verify.py "$(terraform output -raw application_url)"
+          terraform output
+      - name: Diagnostic logs on failure
+        if: failure()
+        run: |
+          docker ps -a
+          docker logs cicd-demo-app || true
+          docker logs cicd-demo-mongo || true
